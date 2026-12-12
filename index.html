@@ -1,12 +1,174 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>テストサイト</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>記事一覧</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 16px;
+      line-height: 1.7;
+      color: #222;
+      background: #fff;
+    }
+    h1 {
+      font-size: 1.5rem;
+      border-bottom: 1px solid #e5e7eb;
+      padding-bottom: 12px;
+      margin-bottom: 24px;
+    }
+    .post {
+      border-bottom: 1px solid #e5e7eb;
+      padding-bottom: 24px;
+      margin-bottom: 28px;
+    }
+    .post-title {
+      font-size: 1.25rem;
+      margin: 0 0 6px;
+    }
+    .post-date {
+      font-size: 0.875rem;
+      color: #666;
+      margin-bottom: 12px;
+    }
+    .post-image {
+      max-width: 100%;
+      height: auto;
+      border-radius: 6px;
+      margin: 12px 0;
+      display: block;
+    }
+    .post-body p {
+      margin: 0 0 12px;
+    }
+    .status {
+      color: #666;
+      font-size: 0.95rem;
+    }
+  </style>
 </head>
 <body>
-  <h1>公開テスト成功！</h1>
-  <p>スマホからも見られる自分のサイトです。</p>
+  <h1>記事一覧</h1>
+  <div id="posts" class="status">記事を読み込んでいます...</div>
+
+  <script>
+    const OWNER = "puridaikon-in-zanskar";
+    const REPO = "puridaikon-in-zanskar.github.io";
+    const POSTS_PATH = "content/posts";
+
+    function parseFrontmatter(rawText) {
+      const normalized = rawText.replace(/\r\n/g, "\n");
+      const match = normalized.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+      if (!match) {
+        return { meta: {}, body: normalized.trim() };
+      }
+      const meta = {};
+      match[1].split("\n").forEach((line) => {
+        const idx = line.indexOf(":");
+        if (idx > 0) {
+          const key = line.slice(0, idx).trim();
+          let value = line.slice(idx + 1).trim();
+          if (
+            (value.startsWith('"') && value.endsWith('"')) ||
+            (value.startsWith("'") && value.endsWith("'"))
+          ) {
+            value = value.slice(1, -1);
+          }
+          meta[key] = value;
+        }
+      });
+      return { meta, body: match[2].trim() };
+    }
+
+    function formatBody(bodyText) {
+      if (!bodyText) return "";
+      if (/<[a-z][\s\S]*>/i.test(bodyText)) {
+        return bodyText;
+      }
+      return bodyText
+        .split(/\n{2,}/)
+        .map((block) => `<p>${escapeHtml(block).replace(/\n/g, "<br>")}</p>`)
+        .join("");
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function normalizeImageUrl(imgPath) {
+      if (!imgPath) return "";
+      if (/^https?:\/\//i.test(imgPath)) return imgPath;
+      return imgPath.replace(/^\/+/, "");
+    }
+
+    async function loadPosts() {
+      const container = document.getElementById("posts");
+      try {
+        const apiUrl = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${POSTS_PATH}`;
+        const res = await fetch(apiUrl);
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const files = await res.json();
+        const mdFiles = Array.isArray(files)
+          ? files.filter((f) => f.type === "file" && f.name.endsWith(".md"))
+          : [];
+
+        if (mdFiles.length === 0) {
+          container.textContent = "まだ記事がありません。";
+          return;
+        }
+
+        const posts = await Promise.all(
+          mdFiles.map(async (file) => {
+            const fileRes = await fetch(file.download_url);
+            const text = await fileRes.text();
+            const parsed = parseFrontmatter(text);
+            return {
+              name: file.name,
+              title: parsed.meta.title || file.name.replace(/\.md$/, ""),
+              date: parsed.meta.date || "",
+              image: parsed.meta.image || "",
+              body: parsed.body
+            };
+          })
+        );
+
+        posts.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+
+        container.className = "";
+        container.innerHTML = posts
+          .map((post) => {
+            const imgSrc = normalizeImageUrl(post.image);
+            const imgHtml = imgSrc
+              ? `<img class="post-image" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(post.title)}" loading="lazy" />`
+              : "";
+            const dateHtml = post.date
+              ? `<div class="post-date">${escapeHtml(post.date)}</div>`
+              : "";
+            return `
+              <article class="post">
+                <h2 class="post-title">${escapeHtml(post.title)}</h2>
+                ${dateHtml}
+                ${imgHtml}
+                <div class="post-body">${formatBody(post.body)}</div>
+              </article>
+            `;
+          })
+          .join("");
+      } catch (err) {
+        container.textContent = "記事の読み込みに失敗しました。時間をおいて再読み込みしてください。";
+      }
+    }
+
+    loadPosts();
+  </script>
 </body>
 </html>
