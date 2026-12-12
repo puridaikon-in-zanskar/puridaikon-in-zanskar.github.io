@@ -1,0 +1,22 @@
+media:
+  input: images
+  output: /images
+
+content:
+  - name: posts
+    label: 記事一覧
+    type: collection
+    path: content/posts
+    fields:
+      - name: title
+        label: タイトル
+        type: string
+      - name: date
+        label: 投稿日
+        type: date
+      - name: image
+        label: 画像
+        type: image
+      - name: body
+        label: 本文
+        type: rich-text
