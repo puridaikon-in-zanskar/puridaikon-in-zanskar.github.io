@@ -26,7 +26,6 @@
       font-size: 1.35rem;
       margin: 0;
     }
-    /* 一覧レイアウト（タイトル左・サムネイル右） */
     .post-list {
       list-style: none;
       padding: 0;
@@ -77,7 +76,6 @@
       flex-shrink: 0;
       background: #f3f4f6;
     }
-    /* 記事詳細ビュー */
     .back-btn {
       display: inline-block;
       margin-bottom: 16px;
@@ -109,6 +107,13 @@
     .detail-body {
       font-size: 1rem;
       line-height: 1.8;
+    }
+    .detail-body img {
+      max-width: 100%;
+      height: auto;
+      border-radius: 8px;
+      margin: 12px 0;
+      display: block;
     }
     .detail-body p {
       margin: 0 0 14px;
@@ -176,9 +181,18 @@
       if (/<[a-z][\s\S]*>/i.test(bodyText)) {
         return bodyText;
       }
-      return bodyText
+      const withImages = bodyText.replace(
+        /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g,
+        (_, alt, src) =>
+          `<img src="${escapeHtml(normalizeImageUrl(src))}" alt="${escapeHtml(alt)}" loading="lazy" />`
+      );
+      return withImages
         .split(/\n{2,}/)
-        .map((block) => `<p>${escapeHtml(block).replace(/\n/g, "<br>")}</p>`)
+        .map((block) => {
+          const trimmed = block.trim();
+          if (/^<img\b/i.test(trimmed)) return trimmed;
+          return `<p>${trimmed.replace(/\n/g, "<br>")}</p>`;
+        })
         .join("");
     }
 
@@ -186,6 +200,20 @@
       if (!imgPath) return "";
       if (/^https?:\/\//i.test(imgPath)) return imgPath;
       return imgPath.replace(/^\/+/, "");
+    }
+
+    function extractFirstImageFromBody(bodyText) {
+      if (!bodyText) return "";
+      const htmlMatch = bodyText.match(/<img[^>]+src=["']([^"']+)["']/i);
+      if (htmlMatch && htmlMatch[1]) return htmlMatch[1];
+      const mdMatch = bodyText.match(/!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/);
+      if (mdMatch && mdMatch[1]) return mdMatch[1];
+      return "";
+    }
+
+    function getThumbnailUrl(post) {
+      const raw = post.image || extractFirstImageFromBody(post.body);
+      return normalizeImageUrl(raw);
     }
 
     function renderList() {
@@ -197,7 +225,7 @@
       }
       const itemsHtml = allPosts
         .map((post, index) => {
-          const imgSrc = normalizeImageUrl(post.image);
+          const imgSrc = getThumbnailUrl(post);
           const thumbHtml = imgSrc
             ? `<img class="post-item-thumb" src="${escapeHtml(imgSrc)}" alt="" loading="lazy" />`
             : "";
@@ -229,7 +257,8 @@
       if (!post) return;
       const app = document.getElementById("app");
       const imgSrc = normalizeImageUrl(post.image);
-      const imgHtml = imgSrc
+      const hasImageInBody = Boolean(extractFirstImageFromBody(post.body));
+      const imgHtml = imgSrc && !hasImageInBody
         ? `<img class="detail-image" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(post.title)}" />`
         : "";
       const dateHtml = post.date
