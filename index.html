@@ -31,16 +31,17 @@
       padding: 0;
       margin: 0;
     }
-    .post-item {
+    .post-item-link {
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
       gap: 14px;
       padding: 16px 0;
       border-bottom: 1px solid #eee;
-      cursor: pointer;
+      text-decoration: none;
+      color: inherit;
     }
-    .post-item:active {
+    .post-item-link:active {
       background-color: #f9fafb;
     }
     .post-item-text {
@@ -76,16 +77,15 @@
       flex-shrink: 0;
       background: #f3f4f6;
     }
-    .back-btn {
+    .back-link {
       display: inline-block;
       margin-bottom: 16px;
       padding: 6px 12px;
       font-size: 0.88rem;
       color: #333;
       background: #f3f4f6;
-      border: none;
       border-radius: 6px;
-      cursor: pointer;
+      text-decoration: none;
     }
     .detail-title {
       font-size: 1.35rem;
@@ -136,7 +136,15 @@
     const REPO = "puridaikon-in-zanskar.github.io";
     const POSTS_PATH = "content/posts";
 
-    let allPosts = [];
+    function getPostSlugFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      return params.get("post") || "";
+    }
+
+    function buildPostUrl(fileName) {
+      const slug = fileName.replace(/\.md$/, "");
+      return `?post=${encodeURIComponent(slug)}`;
+    }
 
     function parseFrontmatter(rawText) {
       const normalized = rawText.replace(/\r\n/g, "\n");
@@ -176,6 +184,12 @@
       return (tmp.textContent || tmp.innerText || "").replace(/\s+/g, " ").trim();
     }
 
+    function normalizeImageUrl(imgPath) {
+      if (!imgPath) return "";
+      if (/^https?:\/\//i.test(imgPath)) return imgPath;
+      return imgPath.replace(/^\/+/, "");
+    }
+
     function formatBody(bodyText) {
       if (!bodyText) return "";
       if (/<[a-z][\s\S]*>/i.test(bodyText)) {
@@ -196,12 +210,6 @@
         .join("");
     }
 
-    function normalizeImageUrl(imgPath) {
-      if (!imgPath) return "";
-      if (/^https?:\/\//i.test(imgPath)) return imgPath;
-      return imgPath.replace(/^\/+/, "");
-    }
-
     function extractFirstImageFromBody(bodyText) {
       if (!bodyText) return "";
       const htmlMatch = bodyText.match(/<img[^>]+src=["']([^"']+)["']/i);
@@ -216,15 +224,16 @@
       return normalizeImageUrl(raw);
     }
 
-    function renderList() {
+    function renderList(posts) {
+      document.title = "記事一覧";
       const app = document.getElementById("app");
       app.className = "";
-      if (allPosts.length === 0) {
+      if (posts.length === 0) {
         app.innerHTML = `<p class="status">まだ記事がありません。</p>`;
         return;
       }
-      const itemsHtml = allPosts
-        .map((post, index) => {
+      const itemsHtml = posts
+        .map((post) => {
           const imgSrc = getThumbnailUrl(post);
           const thumbHtml = imgSrc
             ? `<img class="post-item-thumb" src="${escapeHtml(imgSrc)}" alt="" loading="lazy" />`
@@ -236,26 +245,28 @@
           const excerptHtml = excerpt
             ? `<p class="post-item-excerpt">${escapeHtml(excerpt)}</p>`
             : "";
+          const href = buildPostUrl(post.name);
           return `
-            <li class="post-item" onclick="openPost(${index})">
-              <div class="post-item-text">
-                ${dateHtml}
-                <h2 class="post-item-title">${escapeHtml(post.title)}</h2>
-                ${excerptHtml}
-              </div>
-              ${thumbHtml}
+            <li>
+              <a class="post-item-link" href="${escapeHtml(href)}">
+                <div class="post-item-text">
+                  ${dateHtml}
+                  <h2 class="post-item-title">${escapeHtml(post.title)}</h2>
+                  ${excerptHtml}
+                </div>
+                ${thumbHtml}
+              </a>
             </li>
           `;
         })
         .join("");
       app.innerHTML = `<ul class="post-list">${itemsHtml}</ul>`;
-      window.scrollTo(0, 0);
     }
 
-    function openPost(index) {
-      const post = allPosts[index];
-      if (!post) return;
+    function renderDetail(post) {
+      document.title = `${post.title} | 記事一覧`;
       const app = document.getElementById("app");
+      app.className = "";
       const imgSrc = normalizeImageUrl(post.image);
       const hasImageInBody = Boolean(extractFirstImageFromBody(post.body));
       const imgHtml = imgSrc && !hasImageInBody
@@ -265,7 +276,7 @@
         ? `<div class="detail-date">${escapeHtml(post.date)}</div>`
         : "";
       app.innerHTML = `
-        <button class="back-btn" onclick="renderList()">← 一覧に戻る</button>
+        <a class="back-link" href="./">← 一覧に戻る</a>
         <article>
           <h2 class="detail-title">${escapeHtml(post.title)}</h2>
           ${dateHtml}
@@ -273,12 +284,36 @@
           <div class="detail-body">${formatBody(post.body)}</div>
         </article>
       `;
-      window.scrollTo(0, 0);
     }
 
-    async function loadPosts() {
+    async function init() {
       const app = document.getElementById("app");
+      const targetSlug = getPostSlugFromUrl();
+
       try {
+        if (targetSlug) {
+          app.textContent = "記事を読み込んでいます...";
+          const fileName = `${targetSlug}.md`;
+          const metaUrl = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${POSTS_PATH}/${encodeURIComponent(fileName)}`;
+          const metaRes = await fetch(metaUrl);
+          if (!metaRes.ok) {
+            app.innerHTML = `<p class="status">記事が見つかりませんでした。</p><a class="back-link" href="./">← 一覧に戻る</a>`;
+            return;
+          }
+          const fileMeta = await metaRes.json();
+          const rawRes = await fetch(fileMeta.download_url);
+          const text = await rawRes.text();
+          const parsed = parseFrontmatter(text);
+          renderDetail({
+            name: fileMeta.name,
+            title: parsed.meta.title || targetSlug,
+            date: parsed.meta.date || "",
+            image: parsed.meta.image || "",
+            body: parsed.body
+          });
+          return;
+        }
+
         const apiUrl = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${POSTS_PATH}`;
         const res = await fetch(apiUrl);
         if (!res.ok) {
@@ -305,14 +340,13 @@
         );
 
         posts.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-        allPosts = posts;
-        renderList();
+        renderList(posts);
       } catch (err) {
-        app.textContent = "記事の読み込みに失敗しました。時間をおいて再読み込みしてください。";
+        app.textContent = "読み込みに失敗しました。時間をおいて再読み込みしてください。";
       }
     }
 
-    loadPosts();
+    init();
   </script>
 </body>
 </html>
