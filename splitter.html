@@ -3,31 +3,66 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>はてなMT → MD 分割ツール（Pages CMS対応版）</title>
+  <title>はてなMT → MD 分割ツール（Pages CMS・一括DL対応版）</title>
   <style>
     * { box-sizing: border-box; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
       max-width: 720px;
       margin: 20px auto;
-      padding: 0 16px 48px;
+      padding: 0 16px 64px;
       line-height: 1.65;
       color: #222;
       background: #fff;
     }
     h1 { font-size: 1.3rem; margin-bottom: 6px; }
     .note { font-size: 0.9rem; color: #555; margin-bottom: 16px; }
+    .batch-box {
+      display: none;
+      border: 1px solid #d1d5db;
+      background: #f9fafb;
+      border-radius: 10px;
+      padding: 14px;
+      margin: 14px 0;
+    }
+    .range-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin: 8px 0 12px;
+      font-size: 0.92rem;
+    }
+    .range-row input {
+      width: 76px;
+      padding: 6px 8px;
+      font-size: 0.95rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      background: #fff;
+    }
     button {
       padding: 9px 14px;
-      font-size: 0.95rem;
-      margin: 8px 6px 8px 0;
-      border: 1px solid #ccc;
+      font-size: 0.92rem;
+      margin: 4px 6px 4px 0;
+      border: 1px solid #cbd5e1;
       border-radius: 6px;
-      background: #f9fafb;
+      background: #fff;
       color: #111;
       cursor: pointer;
     }
-    button:active { background: #e5e7eb; }
+    button.primary {
+      background: #111827;
+      color: #fff;
+      border-color: #111827;
+    }
+    button:active { opacity: 0.75; }
+    .status-msg {
+      font-size: 0.88rem;
+      color: #374151;
+      margin-top: 8px;
+      min-height: 1.2em;
+    }
     .item {
       border: 1px solid #e5e7eb;
       border-radius: 8px;
@@ -44,20 +79,34 @@
       border: 1px solid #eee;
       border-radius: 6px;
       font-size: 0.82rem;
-      max-height: 240px;
+      max-height: 220px;
       overflow-y: auto;
     }
   </style>
 </head>
 <body>
-  <h1>はてなMT (.txt) → MD 分割（Pages CMS対応）</h1>
-  <p class="note">エクスポートした <code>.txt</code> を選ぶと、Pages CMS で読み込みやすい形式の <code>.md</code> に分割します。</p>
+  <h1>はてなMT (.txt) → MD 分割（一括DL対応）</h1>
+  <p class="note">エクスポートした <code>.txt</code> を選ぶと、Pages CMS で読み込みやすい <code>.md</code> に変換します。</p>
   <input type="file" id="fileInput" accept=".txt,text/plain" />
   <div id="summary"></div>
+
+  <div id="batchBox" class="batch-box">
+    <strong>まとめてダウンロード</strong>
+    <div class="range-row">
+      <label>開始: <input type="number" id="startIdx" min="1" value="1" /></label>
+      <label>終了: <input type="number" id="endIdx" min="1" value="10" /></label>
+      <span id="totalHint" style="color:#666;font-size:0.85rem;"></span>
+    </div>
+    <button type="button" class="primary" id="batchDownloadBtn">範囲を個別の .md で連続DL</button>
+    <button type="button" id="mergedDownloadBtn">範囲を1つの .md に結合DL</button>
+    <div id="batchStatus" class="status-msg"></div>
+  </div>
+
   <div id="output"></div>
 
   <script>
-    // Pages CMS の date フィールドに合わせやすい YYYY/MM/DD 形式に変換
+    let loadedPosts = [];
+
     function parsePagesDate(raw) {
       if (!raw) return "";
       const m1 = raw.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
@@ -145,11 +194,10 @@
         if (title || bodyParts.length) {
           const pagesDate = parsePagesDate(rawDate);
           const slugDate = dateForSlug(pagesDate);
-          const num = String(idx + 1).padStart(4, "0");
+          const num = String(posts.length + 1).padStart(4, "0");
           const fileName = `${slugDate ? slugDate + "-" : ""}post-${num}.md`;
-          const safeTitle = escapeYamlDoubleQuoted(title || `記事 ${idx + 1}`);
+          const safeTitle = escapeYamlDoubleQuoted(title || `記事 ${posts.length + 1}`);
 
-          // date が空の場合は空文字にせず省略して、日付パースエラーを防ぐ
           const frontmatterLines = [
             "---",
             `title: "${safeTitle}"`
@@ -163,8 +211,9 @@
           const md = `${frontmatterLines.join("\n")}\n\n${bodyText}\n`;
 
           posts.push({
+            number: posts.length + 1,
             fileName,
-            title: cleanSingleLine(title) || `記事 ${idx + 1}`,
+            title: cleanSingleLine(title) || `記事 ${posts.length + 1}`,
             date: pagesDate || "日付なし",
             md
           });
@@ -180,27 +229,92 @@
       const a = document.createElement("a");
       a.href = url;
       a.download = fileName;
+      document.body.appendChild(a);
       a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
     }
+
+    function getSelectedRangePosts() {
+      const startInput = document.getElementById("startIdx");
+      const endInput = document.getElementById("endIdx");
+      const total = loadedPosts.length;
+      let start = parseInt(startInput.value, 10) || 1;
+      let end = parseInt(endInput.value, 10) || total;
+
+      start = Math.max(1, Math.min(total, start));
+      end = Math.max(1, Math.min(total, end));
+      if (start > end) {
+        const tmp = start;
+        start = end;
+        end = tmp;
+      }
+      startInput.value = start;
+      endInput.value = end;
+
+      return {
+        start,
+        end,
+        slice: loadedPosts.slice(start - 1, end)
+      };
+    }
+
+    document.getElementById("batchDownloadBtn").addEventListener("click", async () => {
+      if (!loadedPosts.length) return;
+      const { start, end, slice } = getSelectedRangePosts();
+      const statusEl = document.getElementById("batchStatus");
+
+      for (let i = 0; i < slice.length; i++) {
+        const p = slice[i];
+        statusEl.textContent = `ダウンロード中: ${start + i} / ${end}（${p.fileName}）`;
+        downloadMd(p.fileName, p.md);
+        await new Promise((r) => setTimeout(r, 450));
+      }
+      statusEl.textContent = `完了: ${start}〜${end}番目（${slice.length}件）のダウンロード処理を実行しました。`;
+    });
+
+    document.getElementById("mergedDownloadBtn").addEventListener("click", () => {
+      if (!loadedPosts.length) return;
+      const { start, end, slice } = getSelectedRangePosts();
+      const merged = slice
+        .map((p) => `<!-- ${p.fileName} -->\n${p.md.trim()}`)
+        .join("\n\n========================================\n\n") + "\n";
+      const fileName = `hatena-posts-${start}-to-${end}.md`;
+      downloadMd(fileName, merged);
+      document.getElementById("batchStatus").textContent =
+        `結合ファイルを保存しました: ${fileName}（${slice.length}件分）`;
+    });
 
     document.getElementById("fileInput").addEventListener("change", async (e) => {
       const file = e.target.files[0];
       if (!file) return;
       const text = await file.text();
-      const posts = parseEntries(text);
+      loadedPosts = parseEntries(text);
 
       document.getElementById("summary").innerHTML =
-        `<p><strong>${posts.length}件</strong>の記事を検出しました。</p>`;
+        `<p><strong>${loadedPosts.length}件</strong>の記事を検出しました。</p>`;
+
+      const batchBox = document.getElementById("batchBox");
+      if (loadedPosts.length > 0) {
+        batchBox.style.display = "block";
+        document.getElementById("startIdx").max = loadedPosts.length;
+        document.getElementById("endIdx").max = loadedPosts.length;
+        document.getElementById("startIdx").value = 1;
+        document.getElementById("endIdx").value = Math.min(20, loadedPosts.length);
+        document.getElementById("totalHint").textContent = `（全${loadedPosts.length}件）`;
+        document.getElementById("batchStatus").textContent = "";
+      } else {
+        batchBox.style.display = "none";
+      }
 
       const out = document.getElementById("output");
       out.innerHTML = "";
 
-      posts.forEach((p) => {
+      loadedPosts.forEach((p) => {
         const div = document.createElement("div");
         div.className = "item";
         div.innerHTML = `
-          <div><strong>${escapeHtml(p.fileName)}</strong></div>
+          <div><strong>#${p.number} ${escapeHtml(p.fileName)}</strong></div>
           <div class="meta">タイトル: ${escapeHtml(p.title)} ／ 投稿日: ${escapeHtml(p.date)}</div>
           <button type="button">この .md をダウンロード</button>
           <pre>${escapeHtml(p.md)}</pre>
