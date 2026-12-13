@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>はてなMT → MD 分割ツール</title>
+  <style>
+    body { font-family: -apple-system, sans-serif; max-width: 680px; margin: 20px auto; padding: 0 16px; line-height: 1.6; }
+    button { padding: 10px 16px; font-size: 1rem; margin: 8px 6px 8px 0; cursor: pointer; }
+    .item { border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin: 12px 0; background: #fafafa; }
+    pre { white-space: pre-wrap; word-break: break-all; background: #fff; padding: 10px; border: 1px solid #eee; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <h1>はてなMT (.txt) → MD 分割</h1>
+  <p>エクスポートした <code>.txt</code> ファイルを選択してください。</p>
+  <input type="file" id="fileInput" accept=".txt,text/plain" />
+  <div id="summary"></div>
+  <div id="output"></div>
+
+  <script>
+    function parseDate(raw) {
+      const m1 = raw.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+      if (m1) return `${m1[1]}-${String(m1[2]).padStart(2, "0")}-${String(m1[3]).padStart(2, "0")}`;
+      const m2 = raw.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+      if (m2) return `${m2[3]}-${String(m2[1]).padStart(2, "0")}-${String(m2[2]).padStart(2, "0")}`;
+      return "";
+    }
+
+    function escapeYaml(s) {
+      return String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    }
+
+    function parseEntries(text) {
+      const normalized = text.replace(/\r\n/g, "\n").trim();
+      const blocks = normalized.split(/\n-{8,}\s*\n/);
+      const posts = [];
+
+      blocks.forEach((block, idx) => {
+        if (!block.trim()) return;
+        let title = "";
+        let rawDate = "";
+        const bodyParts = [];
+        let field = null;
+        let buf = [];
+
+        function flush() {
+          const val = buf.join("\n").trim();
+          if (field === "TITLE") title = val;
+          else if (field === "DATE") rawDate = val;
+          else if ((field === "BODY" || field === "EXTENDED BODY") && val) bodyParts.push(val);
+        }
+
+        for (const line of block.split("\n")) {
+          if (/^-{5,}\s*$/.test(line)) {
+            flush();
+            field = null;
+            buf = [];
+            continue;
+          }
+          const m = line.match(/^(TITLE|DATE|BODY|EXTENDED BODY):\s*(.*)$/);
+          if (m && field !== "BODY" && field !== "EXTENDED BODY") {
+            flush();
+            field = m[1];
+            buf = [m[2]];
+          } else {
+            buf.push(line);
+          }
+        }
+        flush();
+
+        if (title || bodyParts.length) {
+          const date = parseDate(rawDate);
+          const num = String(idx + 1).padStart(4, "0");
+          const fileName = `${date ? date + "-" : ""}post-${num}.md`;
+          const md = `---\ntitle: "${escapeYaml(title || fileName)}"\ndate: "${date}"\n---\n\n${bodyParts.join("\n\n")}\n`;
+          posts.push({ fileName, title, date, md });
+        }
+      });
+
+      return posts;
+    }
+
+    function downloadMd(fileName, content) {
+      const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    document.getElementById("fileInput").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const text = await file.text();
+      const posts = parseEntries(text);
+      document.getElementById("summary").innerHTML = `<p><strong>${posts.length}件</strong>の記事を検出しました。</p>`;
+      const out = document.getElementById("output");
+      out.innerHTML = "";
+
+      posts.forEach((p) => {
+        const div = document.createElement("div");
+        div.className = "item";
+        div.innerHTML = `
+          <div><strong>${p.fileName}</strong>（${p.title || "無題"} / ${p.date || "日付なし"}）</div>
+          <button type="button">この .md をダウンロード</button>
+          <pre>${p.md.replace(/</g, "&lt;")}</pre>
+        `;
+        div.querySelector("button").addEventListener("click", () => downloadMd(p.fileName, p.md));
+        out.appendChild(div);
+      });
+    });
+  </script>
+</body>
+</html>
