@@ -3,36 +3,107 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>はてなMT → MD 分割ツール</title>
+  <title>はてなMT → MD 分割ツール（Pages CMS対応版）</title>
   <style>
-    body { font-family: -apple-system, sans-serif; max-width: 680px; margin: 20px auto; padding: 0 16px; line-height: 1.6; }
-    button { padding: 10px 16px; font-size: 1rem; margin: 8px 6px 8px 0; cursor: pointer; }
-    .item { border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin: 12px 0; background: #fafafa; }
-    pre { white-space: pre-wrap; word-break: break-all; background: #fff; padding: 10px; border: 1px solid #eee; font-size: 0.85rem; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      max-width: 720px;
+      margin: 20px auto;
+      padding: 0 16px 48px;
+      line-height: 1.65;
+      color: #222;
+      background: #fff;
+    }
+    h1 { font-size: 1.3rem; margin-bottom: 6px; }
+    .note { font-size: 0.9rem; color: #555; margin-bottom: 16px; }
+    button {
+      padding: 9px 14px;
+      font-size: 0.95rem;
+      margin: 8px 6px 8px 0;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+      background: #f9fafb;
+      color: #111;
+      cursor: pointer;
+    }
+    button:active { background: #e5e7eb; }
+    .item {
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 12px;
+      margin: 12px 0;
+      background: #fafafa;
+    }
+    .meta { font-size: 0.85rem; color: #555; margin-bottom: 6px; }
+    pre {
+      white-space: pre-wrap;
+      word-break: break-all;
+      background: #fff;
+      padding: 10px;
+      border: 1px solid #eee;
+      border-radius: 6px;
+      font-size: 0.82rem;
+      max-height: 240px;
+      overflow-y: auto;
+    }
   </style>
 </head>
 <body>
-  <h1>はてなMT (.txt) → MD 分割</h1>
-  <p>エクスポートした <code>.txt</code> ファイルを選択してください。</p>
+  <h1>はてなMT (.txt) → MD 分割（Pages CMS対応）</h1>
+  <p class="note">エクスポートした <code>.txt</code> を選ぶと、Pages CMS で読み込みやすい形式の <code>.md</code> に分割します。</p>
   <input type="file" id="fileInput" accept=".txt,text/plain" />
   <div id="summary"></div>
   <div id="output"></div>
 
   <script>
-    function parseDate(raw) {
+    // Pages CMS の date フィールドに合わせやすい YYYY/MM/DD 形式に変換
+    function parsePagesDate(raw) {
+      if (!raw) return "";
       const m1 = raw.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-      if (m1) return `${m1[1]}-${String(m1[2]).padStart(2, "0")}-${String(m1[3]).padStart(2, "0")}`;
+      if (m1) {
+        return `${m1[1]}/${String(m1[2]).padStart(2, "0")}/${String(m1[3]).padStart(2, "0")}`;
+      }
       const m2 = raw.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-      if (m2) return `${m2[3]}-${String(m2[1]).padStart(2, "0")}-${String(m2[2]).padStart(2, "0")}`;
+      if (m2) {
+        return `${m2[3]}/${String(m2[1]).padStart(2, "0")}/${String(m2[2]).padStart(2, "0")}`;
+      }
       return "";
     }
 
-    function escapeYaml(s) {
-      return String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    function dateForSlug(pagesDate) {
+      const m = pagesDate.match(/^(\d{4})\/(\d{2})\/(\d{2})$/);
+      return m ? `${m[1]}-${m[2]}-${m[3]}` : "";
+    }
+
+    function cleanSingleLine(s) {
+      return String(s || "")
+        .replace(/[\r\n]+/g, " ")
+        .replace(/[\u0000-\u001F\u007F]/g, "")
+        .trim();
+    }
+
+    function escapeYamlDoubleQuoted(s) {
+      return cleanSingleLine(s)
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"');
+    }
+
+    function escapeHtml(s) {
+      return String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
     }
 
     function parseEntries(text) {
-      const normalized = text.replace(/\r\n/g, "\n").trim();
+      const normalized = text
+        .replace(/^\uFEFF/, "")
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "\n")
+        .trim();
+
       const blocks = normalized.split(/\n-{8,}\s*\n/);
       const posts = [];
 
@@ -48,7 +119,9 @@
           const val = buf.join("\n").trim();
           if (field === "TITLE") title = val;
           else if (field === "DATE") rawDate = val;
-          else if ((field === "BODY" || field === "EXTENDED BODY") && val) bodyParts.push(val);
+          else if ((field === "BODY" || field === "EXTENDED BODY") && val) {
+            bodyParts.push(val);
+          }
         }
 
         for (const line of block.split("\n")) {
@@ -70,11 +143,31 @@
         flush();
 
         if (title || bodyParts.length) {
-          const date = parseDate(rawDate);
+          const pagesDate = parsePagesDate(rawDate);
+          const slugDate = dateForSlug(pagesDate);
           const num = String(idx + 1).padStart(4, "0");
-          const fileName = `${date ? date + "-" : ""}post-${num}.md`;
-          const md = `---\ntitle: "${escapeYaml(title || fileName)}"\ndate: "${date}"\n---\n\n${bodyParts.join("\n\n")}\n`;
-          posts.push({ fileName, title, date, md });
+          const fileName = `${slugDate ? slugDate + "-" : ""}post-${num}.md`;
+          const safeTitle = escapeYamlDoubleQuoted(title || `記事 ${idx + 1}`);
+
+          // date が空の場合は空文字にせず省略して、日付パースエラーを防ぐ
+          const frontmatterLines = [
+            "---",
+            `title: "${safeTitle}"`
+          ];
+          if (pagesDate) {
+            frontmatterLines.push(`date: "${pagesDate}"`);
+          }
+          frontmatterLines.push("---");
+
+          const bodyText = bodyParts.join("\n\n").replace(/\u0000/g, "");
+          const md = `${frontmatterLines.join("\n")}\n\n${bodyText}\n`;
+
+          posts.push({
+            fileName,
+            title: cleanSingleLine(title) || `記事 ${idx + 1}`,
+            date: pagesDate || "日付なし",
+            md
+          });
         }
       });
 
@@ -96,7 +189,10 @@
       if (!file) return;
       const text = await file.text();
       const posts = parseEntries(text);
-      document.getElementById("summary").innerHTML = `<p><strong>${posts.length}件</strong>の記事を検出しました。</p>`;
+
+      document.getElementById("summary").innerHTML =
+        `<p><strong>${posts.length}件</strong>の記事を検出しました。</p>`;
+
       const out = document.getElementById("output");
       out.innerHTML = "";
 
@@ -104,9 +200,10 @@
         const div = document.createElement("div");
         div.className = "item";
         div.innerHTML = `
-          <div><strong>${p.fileName}</strong>（${p.title || "無題"} / ${p.date || "日付なし"}）</div>
+          <div><strong>${escapeHtml(p.fileName)}</strong></div>
+          <div class="meta">タイトル: ${escapeHtml(p.title)} ／ 投稿日: ${escapeHtml(p.date)}</div>
           <button type="button">この .md をダウンロード</button>
-          <pre>${p.md.replace(/</g, "&lt;")}</pre>
+          <pre>${escapeHtml(p.md)}</pre>
         `;
         div.querySelector("button").addEventListener("click", () => downloadMd(p.fileName, p.md));
         out.appendChild(div);
